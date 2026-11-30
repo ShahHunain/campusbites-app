@@ -9,6 +9,8 @@ RUN npm run build
 # ---- Stage 2: serve it with nginx (runs as a non-root user, listens on 8080) ----
 # stable-alpine follows the current nginx stable release, so image scans stay clean
 FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
+USER root
+RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 USER 101

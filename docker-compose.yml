@@ -20,7 +20,7 @@ services:
   # One-shot job: apply database migrations, then seed demo data (safe to repeat)
   migrate:
     build: ./backend
-    command: sh -c "npm run migrate && npm run seed"
+    command: sh -c "node node_modules/node-pg-migrate/bin/node-pg-migrate.js up -m migrations && node scripts/seed.js"
     environment:
       DATABASE_URL: postgres://campusbites:campusbites@db:5432/campusbites
     depends_on:

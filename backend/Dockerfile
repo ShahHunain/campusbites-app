@@ -7,6 +7,8 @@ RUN npm ci --omit=dev
 # ---- Stage 2: small runtime image ----
 FROM node:22-alpine AS runtime
 WORKDIR /app
+# Patch OS packages, and remove npm: the app only needs node, and npm's bundled packages carry known CVEs
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 # CI passes the git commit here so the running app can report exactly which version it is
 ARG APP_VERSION=dev
 ENV NODE_ENV=production \
