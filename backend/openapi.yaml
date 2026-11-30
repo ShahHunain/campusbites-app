@@ -1,0 +1,232 @@
+openapi: 3.0.3
+info:
+  title: CampusBites API
+  version: 1.0.0
+  description: Canteen pre-ordering API. Authentication uses an HttpOnly session cookie set by /api/auth/login.
+servers:
+  - url: /
+tags:
+  - name: Auth
+  - name: Menu
+  - name: Orders
+  - name: Admin
+  - name: Platform
+paths:
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Create a student account (does not log in; call /api/auth/login next)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Register' }
+      responses:
+        '201': { description: Account created }
+        '400': { description: Validation failed }
+        '409': { description: Email already registered }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in (sets the session cookie)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Login' }
+      responses:
+        '200': { description: Logged in }
+        '401': { description: Invalid email or password }
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Log out (clears the session cookie)
+      responses:
+        '200': { description: Logged out }
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Current user
+      responses:
+        '200': { description: The logged-in user }
+        '401': { description: Not logged in }
+  /api/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Change own password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword: { type: string }
+                newPassword: { type: string, minLength: 8 }
+      responses:
+        '200': { description: Password updated }
+        '400': { description: Current password incorrect or new password too weak }
+  /api/menu:
+    get:
+      tags: [Menu]
+      summary: List menu items
+      parameters:
+        - { name: category, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string }, description: Search in name and description }
+        - { name: includeUnavailable, in: query, schema: { type: boolean }, description: Admins only }
+      responses:
+        '200': { description: Menu items }
+    post:
+      tags: [Menu]
+      summary: Create a menu item (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MenuItemInput' }
+      responses:
+        '201': { description: Created }
+        '403': { description: Admins only }
+  /api/menu/{id}:
+    put:
+      tags: [Menu]
+      summary: Update or disable a menu item (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MenuItemInput' }
+      responses:
+        '200': { description: Updated }
+        '404': { description: Not found }
+  /api/orders:
+    post:
+      tags: [Orders]
+      summary: Place an order (students only; the total is calculated on the server)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderInput' }
+      responses:
+        '201': { description: Order placed }
+        '400': { description: Empty order, unknown or unavailable item }
+        '403': { description: Only student accounts can place orders }
+    get:
+      tags: [Orders]
+      summary: List orders (students see their own, admins see all)
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: limit, in: query, schema: { type: integer, default: 10, maximum: 50 } }
+        - { name: status, in: query, schema: { type: string, enum: [placed, preparing, ready, collected, cancelled] } }
+      responses:
+        '200': { description: A page of orders }
+  /api/orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Get one order
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: The order }
+        '404': { description: Not found }
+  /api/orders/{id}/cancel:
+    post:
+      tags: [Orders]
+      summary: Cancel an order that is still in the placed state
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200': { description: Cancelled }
+        '409': { description: Order can no longer be cancelled }
+  /api/orders/{id}/status:
+    patch:
+      tags: [Orders]
+      summary: Move an order to the next status (admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [preparing, ready, collected, cancelled] }
+      responses:
+        '200': { description: Updated }
+        '409': { description: Invalid status change }
+  /api/admin/summary:
+    get:
+      tags: [Admin]
+      summary: Orders and revenue for a day (admin)
+      parameters:
+        - { name: date, in: query, schema: { type: string, example: '2026-11-28' } }
+      responses:
+        '200': { description: Daily summary }
+  /health:
+    get:
+      tags: [Platform]
+      summary: Liveness probe
+      responses:
+        '200': { description: Process is up }
+  /ready:
+    get:
+      tags: [Platform]
+      summary: Readiness probe (checks the database)
+      responses:
+        '200': { description: Ready }
+        '503': { description: Database unavailable }
+  /metrics:
+    get:
+      tags: [Platform]
+      summary: Prometheus metrics
+      responses:
+        '200': { description: Metrics in Prometheus text format }
+  /api/info:
+    get:
+      tags: [Platform]
+      summary: Version, environment and pod name
+      responses:
+        '200': { description: Build information }
+components:
+  schemas:
+    Register:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, example: Ayesha Khan }
+        email: { type: string, example: ayesha@example.com }
+        password: { type: string, example: Secret12345 }
+    Login:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, example: student@campusbites.local }
+        password: { type: string, example: Student@12345 }
+    MenuItemInput:
+      type: object
+      required: [name, category, price]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        category: { type: string }
+        price: { type: integer, description: Price in whole rupees }
+        available: { type: boolean, default: true }
+    OrderInput:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [menuItemId, quantity]
+            properties:
+              menuItemId: { type: integer }
+              quantity: { type: integer, minimum: 1, maximum: 20 }
+        note: { type: string, maxLength: 200 }

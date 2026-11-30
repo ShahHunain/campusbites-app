@@ -1,0 +1,228 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint, tests, audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: campusbites
+          POSTGRES_PASSWORD: campusbites
+          POSTGRES_DB: campusbites_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U campusbites -d campusbites_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://campusbites:campusbites@localhost:5432/campusbites_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Dependency audit (fails on high or critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  frontend:
+    name: Frontend (tests, build, audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Dependency audit (fails on high or critical)
+        run: npm audit --omit=dev --audit-level=high
+
+  security:
+    name: Security scans (secrets, code, dependencies, Dockerfiles)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Static code analysis (Semgrep)
+        run: |
+          python3 -m pip install --quiet semgrep
+          semgrep scan --config p/javascript --config p/nodejs --config p/secrets \
+            --metrics=off --error --severity ERROR backend/src frontend/src
+      - name: Dependency and configuration scan (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Dockerfile lint (backend)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: backend/Dockerfile
+          failure-threshold: error
+      - name: Dockerfile lint (frontend)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: error
+
+  build:
+    name: Build and scan image (${{ matrix.image }})
+    needs: [backend, frontend, security]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Work out image name and tag
+        id: meta
+        run: |
+          # Container registries require lowercase names, GitHub user names may not be lowercase
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "image=ghcr.io/${OWNER}/campusbites-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image }}
+          load: true
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          build-args: ${{ matrix.image == 'backend' && format('APP_VERSION={0}', steps.meta.outputs.tag) || '' }}
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Scan the image (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Log in to the container registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+
+  dast:
+    name: Run the whole stack, smoke test and OWASP ZAP scan
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    continue-on-error: true # reports findings without blocking a deployment; make it strict later if you want
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack
+        run: |
+          docker compose up -d --build
+          for _ in $(seq 1 60); do
+            curl -fsS http://localhost:8080/api/info > /dev/null && exit 0
+            sleep 3
+          done
+          echo "The stack did not become ready in time"
+          docker compose logs
+          exit 1
+      - name: Smoke test
+        run: ./scripts/smoke-test.sh http://localhost:8080
+      - name: OWASP ZAP baseline scan
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://localhost:8080 -r zap-report.html -I
+      - name: Upload the ZAP report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-report
+          path: zap/zap-report.html
+          if-no-files-found: ignore
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
+
+  deploy-dev:
+    name: Deploy to dev (update the config repo)
+    needs: [build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: config-repo-update
+      cancel-in-progress: false
+    steps:
+      - name: Check out the config repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/campusbites-config
+          token: ${{ secrets.CONFIG_REPO_TOKEN }}
+          path: config
+      - name: Install kustomize
+        run: |
+          curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz | tar xz
+          sudo mv kustomize /usr/local/bin/
+      - name: Point dev at the new images
+        working-directory: config/apps/campusbites/overlays/dev
+        run: |
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          TAG="${GITHUB_SHA::7}"
+          kustomize edit set image "ghcr.io/${OWNER}/campusbites-backend:${TAG}"
+          kustomize edit set image "ghcr.io/${OWNER}/campusbites-frontend:${TAG}"
+      - name: Commit and push
+        working-directory: config
+        run: |
+          git config user.name "campusbites-ci"
+          git config user.email "ci@campusbites.local"
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing to change"; exit 0; fi
+          git commit -m "ci: deploy ${GITHUB_SHA::7} to dev (from ${GITHUB_REPOSITORY})"
+          for _ in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            sleep 3
+          done
+          exit 1

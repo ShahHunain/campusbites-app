@@ -1,0 +1,18 @@
+{
+  "currency": "Rs",
+  "items": [
+    { "id": "m1", "name": "Chicken Biryani", "category": "Mains", "price": 350, "emoji": "🍛", "description": "Fragrant rice, spiced chicken, raita on the side" },
+    { "id": "m2", "name": "Zinger Burger", "category": "Mains", "price": 420, "emoji": "🍔", "description": "Crispy chicken fillet, lettuce, house sauce" },
+    { "id": "m3", "name": "Chicken Paratha Roll", "category": "Mains", "price": 250, "emoji": "🌯", "description": "Flaky paratha, grilled chicken, chutney" },
+    { "id": "m4", "name": "Club Sandwich", "category": "Mains", "price": 300, "emoji": "🥪", "description": "Triple-decker with chicken, egg and fries" },
+    { "id": "s1", "name": "Samosa (2 pcs)", "category": "Snacks", "price": 80, "emoji": "🥟", "description": "Crispy, potato and peas filling" },
+    { "id": "s2", "name": "French Fries", "category": "Snacks", "price": 150, "emoji": "🍟", "description": "Golden and salted, with ketchup" },
+    { "id": "s3", "name": "Chicken Nuggets", "category": "Snacks", "price": 280, "emoji": "🍗", "description": "Six pieces with dipping sauce" },
+    { "id": "d1", "name": "Doodh Patti Chai", "category": "Drinks", "price": 60, "emoji": "☕", "description": "Strong, creamy, the classic" },
+    { "id": "d2", "name": "Cold Drink", "category": "Drinks", "price": 100, "emoji": "🥤", "description": "Chilled 345 ml can" },
+    { "id": "d3", "name": "Mint Margarita", "category": "Drinks", "price": 150, "emoji": "🍹", "description": "Fresh mint, lemon, soda" },
+    { "id": "d4", "name": "Iced Coffee", "category": "Drinks", "price": 220, "emoji": "🧋", "description": "Cold brew with milk" },
+    { "id": "t1", "name": "Chocolate Brownie", "category": "Desserts", "price": 180, "emoji": "🍫", "description": "Warm, fudgy, walnut crunch" },
+    { "id": "t2", "name": "Kheer Cup", "category": "Desserts", "price": 120, "emoji": "🍮", "description": "Rice pudding with cardamom" }
+  ]
+}

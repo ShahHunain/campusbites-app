@@ -1,0 +1,15 @@
+# Keep all the default secret-detection rules, but ignore the demo-only credentials that are
+# deliberately written in these files (local development and automated tests, never real environments).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Demo credentials for local development and tests"
+paths = [
+  '''docker-compose\.yml''',
+  '''scripts/smoke-test\.sh''',
+  '''README\.md''',
+  '''backend/tests/.*''',
+  '''backend/scripts/seed\.js''',
+  '''backend/\.env\.example''',
+]

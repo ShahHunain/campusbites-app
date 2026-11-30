@@ -1,0 +1,56 @@
+# Local development stack: database, migrations, API and web frontend.
+# Run:  docker compose up --build        then open http://localhost:8080
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: campusbites
+      POSTGRES_PASSWORD: campusbites
+      POSTGRES_DB: campusbites
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campusbites -d campusbites"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot job: apply database migrations, then seed demo data (safe to repeat)
+  migrate:
+    build: ./backend
+    command: sh -c "npm run migrate && npm run seed"
+    environment:
+      DATABASE_URL: postgres://campusbites:campusbites@db:5432/campusbites
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        APP_VERSION: local
+    ports:
+      - "4000:4000"
+    environment:
+      DATABASE_URL: postgres://campusbites:campusbites@db:5432/campusbites
+      JWT_SECRET: local-dev-secret-change-me-please
+      APP_ENV: dev
+      TRUST_PROXY: "1"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:8080"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
