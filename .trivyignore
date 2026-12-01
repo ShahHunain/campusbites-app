@@ -1,0 +1,12 @@
+# nginx 1.30.6-r1 and openssl 3.5.9-r1 in the Alpine base images.
+# Fixes (nginx 1.30.7-r0, openssl 3.5.9-r2) are not yet in Alpine repos as of 2026-12-01.
+# Not reachable here: nginx serves plain HTTP only (no TLS, HTTP/2, HTTP/3, mail proxy
+# or resolver); neither nginx nor Node uses OpenSSL QUIC.
+# Remove these entries once Alpine ships the fixed packages.
+CVE-2026-113425
+CVE-2026-121810
+CVE-2026-123007
+CVE-2026-123633
+CVE-2026-118899
+CVE-2026-123634
+CVE-2026-124709
