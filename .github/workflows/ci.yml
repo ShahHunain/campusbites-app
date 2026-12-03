@@ -1,9 +1,18 @@
 name: CI
 
+# Continuous integration for the application. On a pull request it tests, scans and builds (nothing is pushed).
+# On main it also pushes the images to GHCR and hands the new tag to the GitOps repo for dev.
+# CI never talks to the cluster: Argo CD pulls the change from Git (see campusbites-config).
+#
+#   backend ──┐
+#   frontend ─┼─> build (backend, frontend images) ──┐
+#   security ─┘                                       ├─> deploy-dev (main only: commit the new tag for dev)
+#   backend + frontend ──> integration (whole stack) ─┘
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,16 +21,20 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  POSTGRES_IMAGE: postgres:16.16-alpine3.24   # the same version as dev and prod
+
 jobs:
   backend:
     name: Backend (lint, tests, audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-alpine3.24
         env:
           POSTGRES_USER: campusbites
           POSTGRES_PASSWORD: campusbites
@@ -43,14 +56,30 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm test
+      - name: Lint
+        run: npm run lint
+      - name: Unit and API tests against a real PostgreSQL (with coverage)
+        run: npm test -- --coverageReporters=text-summary --coverageReporters=lcov --coverageReporters=json-summary
+      - name: Coverage summary
+        if: always()
+        run: |
+          [ -f coverage/coverage-summary.json ] || exit 0
+          node -e 'const t=require("./coverage/coverage-summary.json").total; console.log(`### Backend coverage\n| | % |\n|---|---|\n| Lines | ${t.lines.pct} |\n| Statements | ${t.statements.pct} |\n| Functions | ${t.functions.pct} |\n| Branches | ${t.branches.pct} |`)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage/
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Dependency audit (fails on high or critical)
         run: npm audit --omit=dev --audit-level=high
 
   frontend:
     name: Frontend (tests, build, audit)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
@@ -62,18 +91,27 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - run: npm test
-      - run: npm run build
+      - name: Tests
+        run: npm test
+      - name: Production build
+        run: npm run build
+      - name: Keep the built site
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
       - name: Dependency audit (fails on high or critical)
         run: npm audit --omit=dev --audit-level=high
 
   security:
     name: Security scans (secrets, code, dependencies, Dockerfiles)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 0 # Gitleaks checks every commit of the branch, not only the last one
       - name: Secret scan (Gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:
@@ -107,6 +145,7 @@ jobs:
     name: Build and scan image (${{ matrix.image }})
     needs: [backend, frontend, security]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -122,7 +161,9 @@ jobs:
           # Container registries require lowercase names, GitHub user names may not be lowercase
           OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
           echo "image=ghcr.io/${OWNER}/campusbites-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+          # The tag is the commit SHA: immutable, and it says exactly which code runs in the cluster
           echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - name: Build image
         uses: docker/build-push-action@v6
@@ -131,9 +172,22 @@ jobs:
           load: true
           tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
           build-args: ${{ matrix.image == 'backend' && format('APP_VERSION={0}', steps.meta.outputs.tag) || '' }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.meta.outputs.created }}
+            org.opencontainers.image.title=campusbites-${{ matrix.image }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          # Always rebuild the final stage: a cached "apk upgrade" layer would keep old OS packages
+          # (and their CVEs) long after Alpine has published the fixes. Dependency layers stay cached.
+          no-cache-filters: runtime
+      - name: Image facts (size, user, health check)
+        run: |
+          REF="${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+          docker image inspect "$REF" --format 'size={{.Size}} user={{.Config.User}} healthcheck={{json .Config.Healthcheck.Test}}'
+          USER_SET=$(docker image inspect "$REF" --format '{{.Config.User}}')
+          if [ -z "$USER_SET" ] || [ "$USER_SET" = "root" ] || [ "$USER_SET" = "0" ]; then echo "The image runs as root"; exit 1; fi
       - name: Scan the image (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -142,6 +196,23 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           trivyignores: .trivyignore
+      - name: Full vulnerability report for the image (all severities, kept as an artifact)
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          format: table
+          output: trivy-${{ matrix.image }}.txt
+          exit-code: "0"
+          skip-setup-trivy: true
+      - name: Keep the image scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-${{ matrix.image }}
+          path: trivy-${{ matrix.image }}.txt
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Log in to the container registry
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
@@ -151,48 +222,95 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push the image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+        run: |
+          docker push "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
+          echo "Pushed \`${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
 
-  dast:
-    name: Run the whole stack, smoke test and OWASP ZAP scan
+  integration:
+    name: Integration test (whole stack, database, smoke test, OWASP ZAP)
     needs: [backend, frontend]
     runs-on: ubuntu-latest
-    continue-on-error: true # reports findings without blocking a deployment; make it strict later if you want
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Start the stack
+      - name: Docker Compose file is valid
+        run: docker compose config --quiet && echo "docker-compose.yml is valid"
+      - name: Start the stack (database, migrations, API, web)
         run: |
           docker compose up -d --build
           for _ in $(seq 1 60); do
-            curl -fsS http://localhost:8080/api/info > /dev/null && exit 0
+            curl -fsS http://localhost:8080/api/info > /dev/null && { docker compose ps; exit 0; }
             sleep 3
           done
           echo "The stack did not become ready in time"
-          docker compose logs
           exit 1
-      - name: Smoke test
-        run: bash ./scripts/smoke-test.sh http://localhost:8080
-      - name: OWASP ZAP baseline scan
+      - name: PostgreSQL is reachable and the migrations and seed ran
+        run: |
+          docker compose exec -T db pg_isready -U campusbites -d campusbites
+          docker compose exec -T db psql -U campusbites -d campusbites -v ON_ERROR_STOP=1 -c \
+            "SELECT (SELECT count(*) FROM pgmigrations) AS migrations, (SELECT count(*) FROM menu_items) AS menu_items, (SELECT count(*) FROM users) AS users;"
+          ITEMS=$(docker compose exec -T db psql -U campusbites -d campusbites -tAc "SELECT count(*) FROM menu_items")
+          [ "$ITEMS" -gt 0 ] || { echo "The menu is empty: the seed did not run"; exit 1; }
+          docker compose ps migrate --all --format '{{.Name}} {{.State}} {{.Status}}'
+      - name: Health checks of the containers
+        run: |
+          for _ in $(seq 1 40); do   # up to 2 minutes: the first health probe runs 30s after start
+            UNHEALTHY=$(docker compose ps --format '{{.Service}} {{.Health}}' | awk '$2 != "" && $2 != "healthy"')
+            [ -z "$UNHEALTHY" ] && { docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'; exit 0; }
+            sleep 3
+          done
+          echo "Not healthy: $UNHEALTHY"; exit 1
+      - name: Smoke test (student logs in and orders, admin works the order, permissions)
+        run: bash ./scripts/smoke-test.sh http://localhost:8080 | tee smoke-test.txt
+      - name: Metrics endpoint for Prometheus
+        run: |
+          curl -fsS http://localhost:4000/metrics > metrics.txt
+          grep -cE '^http_request_duration_seconds_count' metrics.txt
+      - name: OWASP ZAP baseline scan (reported, does not block)
+        continue-on-error: true # findings are reviewed in the report; make it strict later if you want
         run: |
           mkdir -p zap && chmod 777 zap
           docker run --rm --network host -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t http://localhost:8080 -r zap-report.html -I
-      - name: Upload the ZAP report
+            zap-baseline.py -t http://localhost:8080 -r zap-report.html -J zap-report.json -I
+      - name: ZAP summary
+        if: always()
+        run: |
+          [ -f zap/zap-report.json ] || exit 0
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json
+          r = json.load(open("zap/zap-report.json"))
+          alerts = [a for s in r.get("site", []) for a in s.get("alerts", [])]
+          names = {"3": "High", "2": "Medium", "1": "Low", "0": "Informational"}
+          print("### OWASP ZAP baseline\n| Risk | Alert | Instances |\n|---|---|---|")
+          for a in sorted(alerts, key=lambda a: -int(a.get("riskcode", 0))):
+              print(f"| {names.get(a.get('riskcode'), '?')} | {a.get('name')} | {a.get('count', len(a.get('instances', [])))} |")
+          EOF
+      - name: Container logs
+        if: always()
+        run: docker compose logs --no-color > compose-logs.txt 2>&1 || true
+      - name: Keep the reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: zap-report
-          path: zap/zap-report.html
+          name: integration-reports
+          path: |
+            zap/zap-report.html
+            zap/zap-report.json
+            smoke-test.txt
+            compose-logs.txt
+          retention-days: 14
           if-no-files-found: ignore
       - name: Stop the stack
         if: always()
         run: docker compose down -v
 
   deploy-dev:
-    name: Deploy to dev (update the config repo)
-    needs: [build]
+    name: Deploy to dev (commit the new image tag to the GitOps repo)
+    needs: [build, integration]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: dev
     concurrency:
       group: config-repo-update
       cancel-in-progress: false
@@ -201,6 +319,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/campusbites-config
+          # Fine-grained token limited to campusbites-config, Contents permission only. Nothing else.
           token: ${{ secrets.CONFIG_REPO_TOKEN }}
           path: config
       - name: Install kustomize
@@ -214,6 +333,7 @@ jobs:
           TAG="${GITHUB_SHA::7}"
           kustomize edit set image "ghcr.io/${OWNER}/campusbites-backend:${TAG}"
           kustomize edit set image "ghcr.io/${OWNER}/campusbites-frontend:${TAG}"
+          kustomize build . > /dev/null   # the overlay must still build
       - name: Commit and push
         working-directory: config
         run: |
@@ -222,8 +342,11 @@ jobs:
           git add -A
           if git diff --cached --quiet; then echo "Nothing to change"; exit 0; fi
           git commit -m "ci: deploy ${GITHUB_SHA::7} to dev (from ${GITHUB_REPOSITORY})"
+          PUSHED=0
           for _ in 1 2 3; do
-            git pull --rebase origin main && git push origin HEAD:main && exit 0
+            if git pull --rebase origin main && git push origin HEAD:main; then PUSHED=1; break; fi
             sleep 3
           done
-          exit 1
+          [ "$PUSHED" = 1 ] || { echo "Could not push to the config repo"; exit 1; }
+          git log -1 --format='Config repo commit %h: %s' | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Argo CD deploys it to campusbites-dev within about 3 minutes (or at once with Refresh)." >> "$GITHUB_STEP_SUMMARY"
