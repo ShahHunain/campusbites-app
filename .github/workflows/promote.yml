@@ -1,0 +1,93 @@
+name: Promote dev to prod
+
+# Production changes go through a pull request, never a direct commit.
+# This workflow opens that pull request in campusbites-config: it copies the image tag that runs in dev
+# (or the tag you type) into the prod overlay. A teammate reviews it; merging it IS the production deployment,
+# Argo CD does the rest. Closing the pull request cancels the release.
+#
+# Run it from: Actions, "Promote dev to prod", Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Image tag to release (7-character commit SHA). Leave empty to release what dev runs now."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: config-repo-update
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Open the production pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the config repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/campusbites-config
+          token: ${{ secrets.CONFIG_REPO_TOKEN }}
+          path: config
+      - name: Install kustomize
+        run: |
+          curl -sL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.8.3/kustomize_v5.8.3_linux_amd64.tar.gz | tar xz
+          sudo mv kustomize /usr/local/bin/
+      - name: Decide which tag to release
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          DEV_TAG=$(kustomize build config/apps/campusbites/overlays/dev | sed -n "s|.*image: ghcr.io/${OWNER}/campusbites-backend:||p" | head -1)
+          PROD_TAG=$(kustomize build config/apps/campusbites/overlays/prod | sed -n "s|.*image: ghcr.io/${OWNER}/campusbites-backend:||p" | head -1)
+          TAG="${INPUT_TAG:-$DEV_TAG}"
+          echo "$TAG" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "'$TAG' is not a commit SHA tag"; exit 1; }
+          if [ "$TAG" = "$PROD_TAG" ]; then echo "Prod already runs $TAG: nothing to promote"; exit 1; fi
+          echo "Dev runs $DEV_TAG, prod runs $PROD_TAG, releasing $TAG"
+          {
+            echo "owner=$OWNER"; echo "tag=$TAG"; echo "dev=$DEV_TAG"; echo "prod=$PROD_TAG"
+          } >> "$GITHUB_OUTPUT"
+      - name: The images exist in the registry (built and scanned by CI)
+        run: |
+          for img in backend frontend; do
+            docker buildx imagetools inspect "ghcr.io/${{ steps.tag.outputs.owner }}/campusbites-${img}:${{ steps.tag.outputs.tag }}" > /dev/null
+            echo "ok: campusbites-${img}:${{ steps.tag.outputs.tag }}"
+          done
+      - name: Point prod at the release
+        working-directory: config/apps/campusbites/overlays/prod
+        run: |
+          kustomize edit set image "ghcr.io/${{ steps.tag.outputs.owner }}/campusbites-backend:${{ steps.tag.outputs.tag }}"
+          kustomize edit set image "ghcr.io/${{ steps.tag.outputs.owner }}/campusbites-frontend:${{ steps.tag.outputs.tag }}"
+          kustomize build . > /dev/null
+      - name: Push a branch and open the pull request
+        working-directory: config
+        env:
+          GH_TOKEN: ${{ secrets.CONFIG_REPO_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          PROD: ${{ steps.tag.outputs.prod }}
+        run: |
+          BRANCH="promote-${TAG}-${GITHUB_RUN_NUMBER}"
+          git config user.name "campusbites-ci"
+          git config user.email "ci@campusbites.local"
+          git checkout -b "$BRANCH"
+          git commit -am "Promote ${TAG} to prod"
+          git push origin "$BRANCH"
+          BODY=$(cat <<EOF
+          Releases **${TAG}** to production (prod runs **${PROD}** now).
+
+          - Code changes in this release: https://github.com/${GITHUB_REPOSITORY}/compare/${PROD}...${TAG}
+          - The images were tested, scanned and pushed by CI, and have run in dev.
+          - Merging this pull request deploys to prod: Argo CD syncs \`campusbites-prod\`.
+          - To roll back later, revert this pull request.
+
+          Opened by the "Promote dev to prod" workflow, run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          EOF
+          )
+          URL=$(gh pr create --repo "${GITHUB_REPOSITORY_OWNER}/campusbites-config" --base main --head "$BRANCH" \
+            --title "Promote ${TAG} to prod" --body "$BODY")
+          echo "Pull request: $URL" | tee -a "$GITHUB_STEP_SUMMARY"

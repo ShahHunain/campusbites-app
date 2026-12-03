@@ -2,7 +2,7 @@
 # Run:  docker compose up --build        then open http://localhost:8080
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24 # same version as dev and prod
     environment:
       POSTGRES_USER: campusbites
       POSTGRES_PASSWORD: campusbites
@@ -50,7 +50,8 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy # the image's HEALTHCHECK (GET /health)
 
 volumes:
   pgdata:

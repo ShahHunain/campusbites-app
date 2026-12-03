@@ -1,0 +1,54 @@
+name: Load test
+
+# Runs the k6 load test from a GitHub runner against dev or prod, so nobody needs k6 on their laptop.
+# Use it in the autoscaling demo: start it, then watch the HPA add backend pods (Argo CD and Grafana).
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Address to test, for example http://app.13.239.160.62.sslip.io (prod) or http://dev.13.239.160.62.sslip.io"
+        required: true
+      users:
+        description: "Concurrent virtual users"
+        default: "40"
+      hold:
+        description: "How long to hold the full load (k6 duration, for example 4m)"
+        default: "4m"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run k6
+        env:
+          URL: ${{ inputs.url }}
+          USERS: ${{ inputs.users }}
+          HOLD: ${{ inputs.hold }}
+        run: |
+          echo "$URL" | grep -Eq '^https?://[A-Za-z0-9.:-]+/?$' || { echo "Give a plain address like http://app.<ip>.sslip.io"; exit 1; }
+          docker run --rm -v "$PWD/loadtest:/scripts:ro" -v "$PWD:/out" -u "$(id -u)" grafana/k6:1.8.3 run \
+            -e BASE_URL="$URL" -e USERS="$USERS" -e HOLD="$HOLD" \
+            --summary-export=/out/k6-summary.json /scripts/k6-load.js
+      - name: Summary
+        if: always()
+        run: |
+          [ -f k6-summary.json ] || exit 0
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          m = json.load(open("k6-summary.json"))["metrics"]
+          d = m["http_req_duration"]; f = m["http_req_failed"]; r = m["http_reqs"]
+          print("### k6 load test")
+          print(f"| Requests | Per second | Failed | Median | p95 |\n|---|---|---|---|---|")
+          print(f"| {r['count']} | {r['rate']:.1f} | {f['value']*100:.2f}% | {d['med']:.0f} ms | {d['p(95)']:.0f} ms |")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k6-summary
+          path: k6-summary.json
+          if-no-files-found: ignore
