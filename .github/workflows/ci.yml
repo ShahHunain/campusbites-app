@@ -179,6 +179,9 @@ jobs:
             org.opencontainers.image.title=campusbites-${{ matrix.image }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+          # Always rebuild the final stage: a cached "apk upgrade" layer would keep old OS packages
+          # (and their CVEs) long after Alpine has published the fixes. Dependency layers stay cached.
+          no-cache-filters: runtime
       - name: Image facts (size, user, health check)
         run: |
           REF="${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}"
@@ -251,7 +254,7 @@ jobs:
           docker compose ps migrate --all --format '{{.Name}} {{.State}} {{.Status}}'
       - name: Health checks of the containers
         run: |
-          for _ in $(seq 1 20); do
+          for _ in $(seq 1 40); do   # up to 2 minutes: the first health probe runs 30s after start
             UNHEALTHY=$(docker compose ps --format '{{.Service}} {{.Health}}' | awk '$2 != "" && $2 != "healthy"')
             [ -z "$UNHEALTHY" ] && { docker compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Health}}'; exit 0; }
             sleep 3
