@@ -102,19 +102,22 @@ On every pull request and every push to `main`:
 
 Reports are kept as artifacts on every run: coverage, frontend build, Trivy image reports, ZAP report, smoke test output, container logs.
 
-Other workflows: **Promote dev to prod** (`promote.yml`, opens the prod pull request in the config repo) and
-**Load test** (`load-test.yml`, k6 against dev or prod).
+Other workflows: **Load test** (`load-test.yml`, k6 against dev or prod). Promotion to prod is the **Promote dev to prod**
+workflow of `campusbites-config`, which opens the prod pull request there.
 
 ## One-time setup
 
 1. Three **public** repositories: `campusbites-app`, `campusbites-config`, `campusbites-infra`.
 2. A token for CI: GitHub, Settings, Developer settings, Fine-grained tokens. Repository access: only `campusbites-config`.
-   Permissions: **Contents** and **Pull requests**, Read and write. Save it in this repo as the Actions secret
+   Permission: **Contents**, Read and write (nothing else). Save it in this repo as the Actions secret
    **`CONFIG_REPO_TOKEN`**. (The current one expires on 30 December 2026.)
 3. After the first push to `main`, make both GHCR packages (`campusbites-backend`, `campusbites-frontend`) **Public**,
    otherwise the cluster cannot pull them.
-4. Protect `main` in all three repositories: require a pull request and passing checks. In `campusbites-config` also turn
-   on "Require review from Code Owners" so prod changes need an approval.
+4. In `campusbites-config`: Settings, Actions, General, enable **Allow GitHub Actions to create and approve pull requests**
+   (the promotion workflow opens the prod pull request).
+5. Protect `main` in all three repositories: require a pull request and passing checks. In `campusbites-config` also turn
+   on "Require review from Code Owners" so prod changes need an approval. CI's dev commit needs to be allowed to bypass
+   (or keep `main` of the config repo unprotected for pushes and rely on the review rule for the prod pull requests).
 
 ## Tests
 

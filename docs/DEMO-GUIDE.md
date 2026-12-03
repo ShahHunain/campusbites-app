@@ -289,10 +289,11 @@ everything. Terraform builds the server and installs Argo CD; from then on Argo 
 ## Part 8: Promotion to prod (1.5 min)
 
 **Do**
-1. `campusbites-app`, **Actions**, **Promote dev to prod**, **Run workflow** (leave the tag empty: it takes what dev runs).
-2. Open the pull request it creates in `campusbites-config`. Show **Files changed** (prod tags = dev tags), the link to
-   the code changes, and the checks (manifest validation and the end-to-end test on a throwaway cluster).
-3. **Merge pull request**. Argo CD `campusbites-prod` syncs. Open `http://app.13.239.160.62.sslip.io`.
+1. `campusbites-config`, **Actions**, **Promote dev to prod**, **Run workflow** (leave the tag empty: it takes what dev runs).
+2. Open the pull request it creates (**Pull requests** tab). Show **Files changed** (prod tags = dev tags), the link to
+   the code changes, and the checks it started (manifest validation, and the end-to-end test on a throwaway cluster, which
+   takes about 15 minutes: run the promotion before the presentation if you want it green on stage).
+3. Approve it (**Files changed**, **Review changes**, **Approve**), then **Merge pull request**. Argo CD `campusbites-prod` syncs. Open `http://app.13.239.160.62.sslip.io`.
 
 **You should see:** prod's footer shows the same version as dev; at least two backend and two frontend pods.
 

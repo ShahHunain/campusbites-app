@@ -316,7 +316,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/campusbites-config
-          # Fine-grained token limited to campusbites-config (Contents and Pull requests). Nothing else.
+          # Fine-grained token limited to campusbites-config, Contents permission only. Nothing else.
           token: ${{ secrets.CONFIG_REPO_TOKEN }}
           path: config
       - name: Install kustomize

@@ -15,7 +15,6 @@ flowchart LR
 ```
 .github/workflows/
   ci.yml                     Tests, security scans, image build, integration test, deploy-to-dev commit
-  promote.yml                Opens the dev-to-prod pull request in campusbites-config
   load-test.yml              k6 load test against dev or prod (autoscaling demo)
 .gitleaks.toml               Secret-scanner rules (allows only the documented demo credentials)
 .trivyignore                 Reviewed, unfixable base-image CVEs (with reasons and a review date)
@@ -74,6 +73,7 @@ scripts/
 .github/
   workflows/validate.yml     Builds and validates every Kustomize target (kubeconform, CRDs included)
   workflows/gitops-e2e.yml   Deploys the pull request with Argo CD on a kind cluster and tests it
+  workflows/promote.yml      Opens the dev-to-prod pull request and starts its checks
   CODEOWNERS                 Reviewers for prod, Argo CD and platform changes
 ```
 

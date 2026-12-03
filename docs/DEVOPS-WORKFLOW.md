@@ -29,14 +29,14 @@ flowchart LR
 
 Images are tagged with the short Git commit ID (for example `a1b2c3d`), never `latest`, so every running version can be traced to an exact commit. The backend reports that ID in `/api/info` and the page footer.
 
-**CI never deploys.** It has no cluster credentials and never runs `kubectl`. Its only output is a commit (dev) or a pull request (prod) in the config repo, made with a fine-grained token that can reach only `campusbites-config`.
+**CI never deploys.** It has no cluster credentials and never runs `kubectl`. Its only output is a commit in the dev overlay of the config repo, made with a fine-grained token that can reach only `campusbites-config` (Contents permission only). Prod changes are pull requests.
 
 Other workflows:
 
 | Repository | Workflow | Purpose |
 |---|---|---|
-| app | `promote.yml` | Opens the dev-to-prod pull request in the config repo |
 | app | `load-test.yml` | Runs the k6 load test against dev or prod from a GitHub runner (autoscaling demo) |
+| config | `promote.yml` | Run by hand: opens the dev-to-prod pull request and starts its checks |
 | config | `validate.yml` | Builds every Kustomize target and validates every object for Kubernetes 1.36, CRDs included |
 | config | `gitops-e2e.yml` | Deploys the pull request with Argo CD on a throwaway kind cluster, then smoke, self-healing and monitoring tests |
 | infra | `terraform.yml` | `fmt`, `validate`, Checkov, and a real `terraform apply` of the local kind module followed by `destroy` |
@@ -73,7 +73,7 @@ Every Argo CD application uses automatic sync with **prune** (removes what was d
 ```mermaid
 flowchart LR
   devdep["Argo CD deploys dev"] --> verify{"Verified in dev? Smoke test passes"}
-  verify -->|"yes"| promote["Actions: Promote dev to prod (app repo)"]
+  verify -->|"yes"| promote["Actions: Promote dev to prod (config repo)"]
   promote --> pr["Pull request in campusbites-config copies the dev tag into the prod overlay"]
   pr --> checks["validate.yml and gitops-e2e.yml run on the pull request"]
   checks --> review{"Reviewed and approved? (CODEOWNERS)"}
@@ -82,8 +82,9 @@ flowchart LR
   verify -->|"no"| fix["Fix in the app repo and repeat"]
 ```
 
-Prod never receives a change automatically. `promote.yml` checks that the images exist in the registry, then opens a
-pull request whose description links the code changes of the release. Merging it is the release and the pull request
+Prod never receives a change automatically. `promote.yml` (config repo) checks that the images exist in the registry, then opens a
+pull request whose description links the code changes of the release, and starts the validation and end-to-end checks
+on it. The pull request is opened by `github-actions[bot]`, so a code owner can approve it. Merging it is the release and the pull request
 is the approval record. To require an approval, turn on branch protection for `main` in `campusbites-config` with
 "Require review from Code Owners" (`.github/CODEOWNERS` names the reviewers of the prod overlay).
 

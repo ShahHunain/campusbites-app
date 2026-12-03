@@ -48,9 +48,9 @@ curl -fsSL https://raw.githubusercontent.com/ShahHunain/campusbites-config/main/
 | Integration job fails at "PostgreSQL is reachable" | Migrations or seed failed | Download `integration-reports`, read `compose-logs.txt` (look at the `migrate` lines) |
 | Integration job fails at the smoke test | A real regression | `smoke-test.txt` in the artifact says which step; run the stack locally |
 | ZAP step shows warnings | Findings of the baseline scan | Not blocking; read `zap-report.html` in the artifact |
-| Deploy to dev fails while checking out the config repo | `CONFIG_REPO_TOKEN` missing, expired (30 Dec 2026) or without permission | Recreate it: fine-grained, only `campusbites-config`, **Contents** and **Pull requests**: Read and write |
+| Deploy to dev fails while checking out or pushing to the config repo | `CONFIG_REPO_TOKEN` missing, expired (30 Dec 2026) or without permission, or `main` protected against it | Recreate it: fine-grained, only `campusbites-config`, **Contents: Read and write**; allow it to bypass the protection of `main` |
 | Promote workflow: "nothing to promote" | Prod already runs the dev version | Deploy something new to dev first |
-| Promote workflow fails creating the pull request | The token lacks **Pull requests: Read and write** | Add that permission to the token |
+| Promote workflow fails creating the pull request | GitHub Actions may not create pull requests in the config repo | Config repo, Settings, Actions, General: enable **Allow GitHub Actions to create and approve pull requests** |
 | Pushing images fails with 403 | Package settings or repository permissions | The workflow needs `packages: write`; the package must be linked to the repo |
 
 ## Config repo checks
