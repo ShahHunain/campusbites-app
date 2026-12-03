@@ -33,25 +33,27 @@ autoscaling and monitoring. Every part says what to **Do**, what you **should se
 | 9. Monitoring | `scripts/e2e/monitoring-test.sh` in `gitops-e2e.yml` | |
 | 10. Backup and restore | none (restore script tested against PostgreSQL) | |
 
-## Who presents what (6 members, about 20 minutes)
+## Who presents what (roles A to F of the group guide, about 20 minutes)
 
 | Part | Minutes | Presenter | Laptop needs |
 |---|---|---|---|
-| Intro and architecture (`ARCHITECTURE.md` diagram) | 2 | Member 1 | browser |
-| 1. The application | 1.5 | Member 1 | browser |
-| 2. CI pipeline and the blocked change | 2.5 | Member 2 | browser |
-| 3. Scenario 1: automated deployment | 2 | Member 3 | browser |
-| 4. Scenario 2: self-healing | 1.5 | Member 4 | browser (Argo CD) |
-| 5. Scenario 3: Git-based rollback | 1.5 | Member 3 | browser (GitHub) |
-| 6. Scenario 4: scaling through Git and autoscaling | 2.5 | Member 4 | browser |
-| 7. Scenario 5: configuration and infrastructure change | 2.5 | Member 5 | browser; Shah's laptop for Terraform |
-| 8. Promotion to prod | 1.5 | Member 5 | browser |
-| 9. Monitoring | 2 | Member 6 | browser |
-| 10. Backup and restore | 1 | Member 6 | Shah's laptop (SSH), optional |
+| Intro and architecture (`ARCHITECTURE.md` diagram) | 2 | Role F | browser |
+| 1. The application | 1.5 | Role A | browser |
+| 2. CI pipeline and the blocked change | 2.5 | Role C | browser |
+| 3. Scenario 1: automated deployment | 2 | Role D | browser |
+| 4. Scenario 2: self-healing | 1.5 | Role D | browser (Argo CD) |
+| 5. Scenario 3: Git-based rollback | 1.5 | Role D | browser (GitHub) |
+| 6a. Scenario 4: scaling through Git | 1 | Role D | browser |
+| 6b. Autoscaling under load (k6) | 1.5 | Role B | browser |
+| 7a. Scenario 5: configuration change | 1 | Role D | browser |
+| 7b. Scenario 5: infrastructure change (Terraform) | 1.5 | Role E (Shah) | Shah's laptop |
+| 8. Promotion to prod | 1.5 | Role D | browser |
+| 9. Monitoring | 2 | Role F | browser |
+| 10. Backup and restore | 1 | Role A | Shah's laptop (SSH), optional |
 | Questions | rest | everyone | |
 
-Every part can be done from a browser. Only Shah's laptop has the SSH key (`$HOME\.ssh\campusbites`) and the Terraform
-state, so the SSH commands and `terraform plan` run there. Replace "Member N" with names.
+Every part except 7b and 10 can be done from a browser. Only Shah's laptop has the SSH key (`$HOME\.ssh\campusbites`)
+and the Terraform state, so the SSH commands and `terraform plan` run there.
 
 ---
 
