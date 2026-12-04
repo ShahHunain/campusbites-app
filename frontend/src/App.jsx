@@ -75,7 +75,7 @@ export default function App() {
       <header className="top">
         <div className="brand">
           <span className="logo">🍴</span>
-          <strong>CampusBites</strong>
+          <strong>CampusBites - Canteen</strong>
           {info && <span className={`badge badge-${info.environment}`}>{info.environment}</span>}
         </div>
         <nav>
